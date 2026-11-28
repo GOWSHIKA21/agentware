@@ -631,3 +631,250 @@ def test_regression_stored_prompt_injection_trust_boundary(temp_env):
             all_runs = agent.db.get_all_runs()
             assert any(r["run_id"] == "reg_stored_injection" for r in all_runs)
 
+def test_regression_intra_batch_deduplication_identical_ids(temp_env):
+    """Fix 1: Two candidates with identical IDs in one batch -> exactly one sent to model, duplicate counted."""
+    agent = PaperPilotAgent(cfg=temp_env, run_id="reg_intra_batch_identical", is_mock=True)
+
+    cand1 = CandidatePaper(
+        paper_id="2401.11111",
+        raw_id="2401.11111",
+        title="Identical Candidate First Instance",
+        published="2024-01-01",
+        summary="Low-power VLSI design summary.",
+        url="http://arxiv.org/abs/2401.11111"
+    )
+    cand2 = CandidatePaper(
+        paper_id="2401.11111",
+        raw_id="2401.11111",
+        title="Identical Candidate Duplicate Instance",
+        published="2024-01-01",
+        summary="Low-power VLSI design summary.",
+        url="http://arxiv.org/abs/2401.11111"
+    )
+
+    evaluated_candidates = []
+    orig_eval = agent.model_client.evaluate_candidates
+
+    def spy_eval(topic, candidates, max_selected):
+        evaluated_candidates.extend(candidates)
+        return orig_eval(topic, candidates, max_selected)
+
+    with patch.object(agent.arxiv_client, "search_papers", return_value=([cand1, cand2], [])):
+        with patch.object(agent.model_client, "evaluate_candidates", side_effect=spy_eval):
+            digest = agent.execute_run("Low-power VLSI")
+
+            # Must discover 2, but only send 1 candidate to model
+            assert digest.discovered_count == 2
+            assert digest.duplicate_count == 1
+            assert digest.newly_saved_count == 1
+            assert len(evaluated_candidates) == 1
+            assert evaluated_candidates[0].paper_id == "2401.11111"
+
+            # Exactly 1 note in database
+            notes = agent.db.get_notes_for_run("reg_intra_batch_identical")
+            assert len(notes) == 1
+            assert notes[0]["paper_id"] == "2401.11111"
+
+def test_regression_intra_batch_deduplication_version_orders(temp_env):
+    """Fix 1: Two versions of same paper in both orders -> newer version always supersedes older version."""
+    cand_v1 = CandidatePaper(
+        paper_id="2401.22222v1",
+        raw_id="2401.22222v1",
+        title="VLSI Paper Version 1",
+        published="2024-01-01",
+        summary="Abstract for v1.",
+        url="http://arxiv.org/abs/2401.22222"
+    )
+    cand_v2 = CandidatePaper(
+        paper_id="2401.22222v2",
+        raw_id="2401.22222v2",
+        title="VLSI Paper Version 2",
+        published="2024-01-02",
+        summary="Abstract for v2.",
+        url="http://arxiv.org/abs/2401.22222"
+    )
+
+    # Order A: [v1, v2] (older first, newer second)
+    agent_a = PaperPilotAgent(cfg=temp_env, run_id="reg_order_v1_v2", is_mock=True)
+    cands_sent_a = []
+
+    def spy_eval_a(topic, candidates, max_selected):
+        cands_sent_a.extend(candidates)
+        return agent_a.model_client._mock_evaluate(topic, candidates, max_selected)
+
+    with patch.object(agent_a.arxiv_client, "search_papers", return_value=([cand_v1, cand_v2], [])):
+        with patch.object(agent_a.model_client, "evaluate_candidates", side_effect=spy_eval_a):
+            digest_a = agent_a.execute_run("VLSI")
+            assert digest_a.discovered_count == 2
+            assert digest_a.duplicate_count == 1
+            assert digest_a.newly_saved_count == 1
+            assert len(cands_sent_a) == 1
+            # Must select the newer version v2
+            assert cands_sent_a[0].paper_id == "2401.22222v2"
+            notes_a = agent_a.db.get_notes_for_run("reg_order_v1_v2")
+            assert len(notes_a) == 1
+            assert "Version 2" in notes_a[0]["paper_title"]
+
+    # Order B: [v2, v1] (newer first, older second) with clean paper ID
+    cand_b_v1 = CandidatePaper(
+        paper_id="2401.33333v1",
+        raw_id="2401.33333v1",
+        title="VLSI Paper B Version 1",
+        published="2024-01-01",
+        summary="Abstract for B v1.",
+        url="http://arxiv.org/abs/2401.33333"
+    )
+    cand_b_v2 = CandidatePaper(
+        paper_id="2401.33333v2",
+        raw_id="2401.33333v2",
+        title="VLSI Paper B Version 2",
+        published="2024-01-02",
+        summary="Abstract for B v2.",
+        url="http://arxiv.org/abs/2401.33333"
+    )
+
+    agent_b = PaperPilotAgent(cfg=temp_env, run_id="reg_order_v2_v1", is_mock=True)
+    cands_sent_b = []
+
+    def spy_eval_b(topic, candidates, max_selected):
+        cands_sent_b.extend(candidates)
+        return agent_b.model_client._mock_evaluate(topic, candidates, max_selected)
+
+    with patch.object(agent_b.arxiv_client, "search_papers", return_value=([cand_b_v2, cand_b_v1], [])):
+        with patch.object(agent_b.model_client, "evaluate_candidates", side_effect=spy_eval_b):
+            digest_b = agent_b.execute_run("VLSI")
+            assert digest_b.discovered_count == 2
+            assert digest_b.duplicate_count == 1
+            assert digest_b.newly_saved_count == 1
+            assert len(cands_sent_b) == 1
+            # Must select the newer version v2
+            assert cands_sent_b[0].paper_id == "2401.33333v2"
+            notes_b = agent_b.db.get_notes_for_run("reg_order_v2_v1")
+            assert len(notes_b) == 1
+            assert "Version 2" in notes_b[0]["paper_title"]
+
+def test_regression_deduplication_with_paper_already_in_sqlite(temp_env):
+    """Fix 1: Paper already present in SQLite at v1; incoming batch has v1 (duplicate) and v2 (update)."""
+    agent = PaperPilotAgent(cfg=temp_env, run_id="reg_sqlite_update", is_mock=True)
+
+    # Create run_init first to satisfy foreign key constraint on runs table
+    agent.db.create_run("run_init", "VLSI")
+
+    cand_v1 = CandidatePaper(
+        paper_id="2401.44444v1",
+        raw_id="2401.44444v1",
+        title="VLSI Stored Paper Version 1",
+        published="2024-01-01",
+        summary="Initial abstract.",
+        url="http://arxiv.org/abs/2401.44444"
+    )
+    # Save v1 directly to database
+    note_v1 = ModelClient.build_research_note(cand_v1, SelectedPaperDecision(
+        paper_id="2401.44444v1",
+        relevance_score=0.9,
+        relevance_reason="Relevant",
+        key_contribution="Contribution v1",
+        limitations="Limitations v1"
+    ))
+    agent.db.save_paper_and_note("run_init", cand_v1, note_v1)
+
+    # Now run agent with batch containing [v1, v2]
+    cand_v1_dup = CandidatePaper(
+        paper_id="2401.44444v1",
+        raw_id="2401.44444v1",
+        title="VLSI Stored Paper Version 1 Duplicate",
+        published="2024-01-01",
+        summary="Initial abstract.",
+        url="http://arxiv.org/abs/2401.44444"
+    )
+    cand_v2 = CandidatePaper(
+        paper_id="2401.44444v2",
+        raw_id="2401.44444v2",
+        title="VLSI Stored Paper Version 2 Updated",
+        published="2024-01-02",
+        summary="Updated abstract.",
+        url="http://arxiv.org/abs/2401.44444"
+    )
+
+    cands_sent = []
+
+    def spy_eval(topic, candidates, max_selected):
+        cands_sent.extend(candidates)
+        return agent.model_client._mock_evaluate(topic, candidates, max_selected)
+
+    with patch.object(agent.arxiv_client, "search_papers", return_value=([cand_v1_dup, cand_v2], [])):
+        with patch.object(agent.model_client, "evaluate_candidates", side_effect=spy_eval):
+            digest = agent.execute_run("VLSI")
+
+            # v1 is rejected as duplicate against SQLite (exists and ver <= existing_ver)
+            # v2 is accepted as an update (ver > existing_ver)
+            assert digest.discovered_count == 2
+            assert digest.duplicate_count == 1
+            assert len(cands_sent) == 1
+            assert cands_sent[0].paper_id == "2401.44444v2"
+
+def test_regression_cli_export_guidance_and_empty_run(temp_env, capsys):
+    """Fix 2: CLI export guidance when latest run has no notes, specific run has no notes, or no runs exist."""
+    import sys
+    from paperpilot.cli import main
+    from paperpilot.config import settings
+
+    with patch.object(settings, "db_path", temp_env.db_path):
+        # Case A: No runs in database
+        with patch.object(sys, "argv", ["paperpilot", "export"]):
+            with pytest.raises(SystemExit) as exc:
+                main()
+            assert exc.value.code == 0
+            captured = capsys.readouterr()
+            assert "No runs found." in captured.out
+
+        # Create run with 0 notes due to duplicates
+        db = Database(temp_env.db_path)
+        db.create_run("run_dup_zero", "Low-power VLSI")
+        db.update_run_status("run_dup_zero", RunState.COMPLETED, discovered_count=3, newly_saved_count=0, duplicate_count=3)
+
+        # Case B: Latest run has 0 notes because all discovered were duplicates
+        with patch.object(sys, "argv", ["paperpilot", "export"]):
+            with pytest.raises(SystemExit) as exc:
+                main()
+            assert exc.value.code == 0
+            captured = capsys.readouterr()
+            assert "No research notes found for latest run 'run_dup_zero'" in captured.out
+            assert "all 3 discovered candidates were filtered as duplicates" in captured.out
+            assert "Use 'python -m paperpilot.cli export --run-id <ID>'" in captured.out
+
+        # Case C: Explicit --run-id with 0 notes
+        with patch.object(sys, "argv", ["paperpilot", "export", "--run-id", "run_dup_zero"]):
+            with pytest.raises(SystemExit) as exc:
+                main()
+            assert exc.value.code == 0
+            captured = capsys.readouterr()
+            assert "No research notes found for run 'run_dup_zero'." in captured.out
+
+        # Case D: Run with notes preserves normal export format
+        cand = CandidatePaper(
+            paper_id="2401.55555",
+            raw_id="2401.55555",
+            title="Valid Paper For Export",
+            published="2024-01-01",
+            summary="Abstract",
+            url="http://arxiv.org/abs/2401.55555"
+        )
+        note = ModelClient.build_research_note(cand, SelectedPaperDecision(
+            paper_id="2401.55555",
+            relevance_score=0.9,
+            relevance_reason="Relevant reason",
+            key_contribution="Key contribution",
+            limitations="Limitations"
+        ))
+        db.create_run("run_with_notes", "VLSI")
+        db.save_paper_and_note("run_with_notes", cand, note)
+        db.update_run_status("run_with_notes", RunState.COMPLETED, discovered_count=1, newly_saved_count=1)
+
+        with patch.object(sys, "argv", ["paperpilot", "export"]):
+            with pytest.raises(SystemExit) as exc:
+                main()
+            assert exc.value.code == 0
+            captured = capsys.readouterr()
+            assert "Found 1 research notes:\n" in captured.out
+            assert "Valid Paper For Export" in captured.out

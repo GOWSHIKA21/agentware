@@ -220,15 +220,26 @@ class PaperPilotAgent:
                 )
                 return self._finalize_run(digest, RunState.COMPLETED)
 
-            # Step 2: Deduplication against SQLite
-            unseen_candidates: List[CandidatePaper] = []
+            # Step 2: Deduplication against SQLite and intra-batch normalization
+            batch_candidates: dict[str, CandidatePaper] = {}
             for cand in candidates:
                 base_id, ver = CandidatePaper.canonicalize_id(cand.paper_id)
                 exists, existing_ver = self.db.is_paper_present(base_id)
                 if exists and ver <= existing_ver:
                     digest.duplicate_count += 1
+                    continue
+
+                if base_id in batch_candidates:
+                    prev_cand = batch_candidates[base_id]
+                    _, prev_ver = CandidatePaper.canonicalize_id(prev_cand.paper_id)
+                    if ver > prev_ver:
+                        # Newer version supersedes older version in the same batch
+                        batch_candidates[base_id] = cand
+                    digest.duplicate_count += 1
                 else:
-                    unseen_candidates.append(cand)
+                    batch_candidates[base_id] = cand
+
+            unseen_candidates = list(batch_candidates.values())
 
             if not unseen_candidates:
                 self.logger.log_event(

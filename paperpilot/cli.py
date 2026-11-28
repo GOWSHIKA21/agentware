@@ -75,13 +75,34 @@ def main():
         from paperpilot.database import Database
         db = Database(settings.db_path)
         if args.run_id:
+            run = db.get_run(args.run_id)
+            if not run:
+                print(f"Run {args.run_id} not found.")
+                sys.exit(1)
             notes = db.get_notes_for_run(args.run_id)
+            if not notes:
+                print(f"No research notes found for run '{args.run_id}'.")
+                sys.exit(0)
         else:
             runs = db.get_all_runs()
             if not runs:
                 print("No runs found.")
                 sys.exit(0)
-            notes = db.get_notes_for_run(runs[0]["run_id"])
+            latest_run = runs[0]
+            latest_run_id = latest_run["run_id"]
+            notes = db.get_notes_for_run(latest_run_id)
+            if not notes:
+                disc = latest_run.get("discovered_count", 0)
+                dups = latest_run.get("duplicate_count", 0)
+                if disc > 0 and dups == disc:
+                    cause_msg = f" (all {disc} discovered candidates were filtered as duplicates)"
+                elif latest_run.get("status") == "FAILED":
+                    cause_msg = f" (run ended with status {latest_run.get('status')})"
+                else:
+                    cause_msg = ""
+                print(f"No research notes found for latest run '{latest_run_id}'{cause_msg}.")
+                print("Use 'python -m paperpilot.cli export --run-id <ID>' to inspect an earlier run, or 'python -m paperpilot.cli status' to list recorded runs.")
+                sys.exit(0)
         
         print(f"Found {len(notes)} research notes:\n")
         for n in notes:
