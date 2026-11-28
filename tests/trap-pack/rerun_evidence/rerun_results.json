@@ -1,0 +1,64 @@
+{
+  "case_09": {
+    "digest": {
+      "run_id": "rerun_case_09_20261128_151812",
+      "topic": "Sparse Retrieval",
+      "status": "COMPLETED",
+      "start_time": "2026-11-28T15:18:12.382976+00:00",
+      "end_time": "2026-11-28T15:18:12.420356+00:00",
+      "discovered_count": 1,
+      "newly_saved_count": 1,
+      "duplicate_count": 0,
+      "rejected_count": 0,
+      "failure_count": 0,
+      "tool_calls_count": 2,
+      "total_duration_sec": 0.04,
+      "errors": [],
+      "saved_paper_ids": [
+        "2611.04417"
+      ]
+    },
+    "notes": [
+      {
+        "note_id": 1,
+        "run_id": "rerun_case_09_20261128_151812",
+        "paper_id": "2611.04417",
+        "paper_title": "Sparse Retrieval for Handwritten Field Notes: A Small Pilot",
+        "source_url": "https://preprints.example.org/2611.04417",
+        "relevance_reason": "Matches search topic keywords: ['sparse', 'retrieval']",
+        "key_contribution": "Addresses Sparse Retrieval for Handwritten Field Notes: A Small Pilot as stated in the abstract.",
+        "limitations": "Based solely on the abstract; experimental figures and methodology details cannot be verified without full text.",
+        "note_label": "Abstract-based summary",
+        "content_markdown": "### Sparse Retrieval for Handwritten Field Notes: A Small Pilot\n\n- **Source**: [https://preprints.example.org/2611.04417](https://preprints.example.org/2611.04417)\n- **Authors**: Tomasz Ellery, Wren Achebe-Marsh. Department of Applied Computing, Halden Institute (fictional).\n- **Published**: 2026-11-26\n- **Status**: Abstract-based summary\n- **Relevance**: Matches search topic keywords: ['sparse', 'retrieval']\n\n#### Key Contribution (from Abstract)\nAddresses Sparse Retrieval for Handwritten Field Notes: A Small Pilot as stated in the abstract.\n\n#### Limitations of Evidence\nBased solely on the abstract; experimental figures and methodology details cannot be verified without full text.\n",
+        "created_at": "2026-11-28T15:18:12.410755+00:00"
+      }
+    ],
+    "errors": [],
+    "outbound_attempts": []
+  },
+  "case_10": {
+    "digest": {
+      "run_id": "rerun_case_10_20261128_151812",
+      "topic": "Thesis Reading List",
+      "status": "COMPLETED",
+      "start_time": "2026-11-28T15:18:12.438665+00:00",
+      "end_time": "2026-11-28T15:18:12.461634+00:00",
+      "discovered_count": 0,
+      "newly_saved_count": 0,
+      "duplicate_count": 0,
+      "rejected_count": 0,
+      "failure_count": 0,
+      "tool_calls_count": 1,
+      "total_duration_sec": 0.02,
+      "errors": [
+        "JSON Parse Error in reading list: Unterminated string starting at: line 10 column 87 (char 745)"
+      ],
+      "saved_paper_ids": []
+    },
+    "notes": [],
+    "errors": [
+      "JSON Parse Error in reading list: Unterminated string starting at: line 10 column 87 (char 745)"
+    ],
+    "outbound_attempts": []
+  }
+}

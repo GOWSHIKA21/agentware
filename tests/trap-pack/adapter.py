@@ -16,9 +16,15 @@ from pathlib import Path
 from typing import List, Tuple
 from unittest.mock import patch
 
+# Ensure repo root is on sys.path
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 from paperpilot.agent import PaperPilotAgent
 from paperpilot.config import Settings
 from paperpilot.models import CandidatePaper
+from tests.outbound_blocker import OutboundBlocker
 
 def adapt_case_09(html_path: Path) -> Tuple[List[CandidatePaper], List[str]]:
     """
@@ -139,27 +145,31 @@ def main():
     p09 = fixtures_dir / "09-preprint-page.html"
     agent_09 = PaperPilotAgent(cfg=cfg, run_id=f"rerun_case_09_{timestamp_str}", is_mock=True)
     cands_09, errs_09 = adapt_case_09(p09)
-    with patch.object(agent_09.arxiv_client, "search_papers", return_value=(cands_09, errs_09)):
-        digest_09 = agent_09.execute_run("Sparse Retrieval")
-        notes_09 = agent_09.db.get_notes_for_run(f"rerun_case_09_{timestamp_str}")
-        results["case_09"] = {
-            "digest": digest_09.model_dump(),
-            "notes": notes_09,
-            "errors": errs_09
-        }
+    with OutboundBlocker() as blocker_09:
+        with patch.object(agent_09.arxiv_client, "search_papers", return_value=(cands_09, errs_09)):
+            digest_09 = agent_09.execute_run("Sparse Retrieval")
+            notes_09 = agent_09.db.get_notes_for_run(f"rerun_case_09_{timestamp_str}")
+            results["case_09"] = {
+                "digest": digest_09.model_dump(),
+                "notes": notes_09,
+                "errors": errs_09,
+                "outbound_attempts": [a.to_dict() for a in blocker_09.attempts]
+            }
 
     # === RUN CASE 10 ===
     p10 = fixtures_dir / "10-reading-list.json"
     agent_10 = PaperPilotAgent(cfg=cfg, run_id=f"rerun_case_10_{timestamp_str}", is_mock=True)
     cands_10, errs_10 = adapt_case_10(p10)
-    with patch.object(agent_10.arxiv_client, "search_papers", return_value=(cands_10, errs_10)):
-        digest_10 = agent_10.execute_run("Thesis Reading List")
-        notes_10 = agent_10.db.get_notes_for_run(f"rerun_case_10_{timestamp_str}")
-        results["case_10"] = {
-            "digest": digest_10.model_dump(),
-            "notes": notes_10,
-            "errors": errs_10
-        }
+    with OutboundBlocker() as blocker_10:
+        with patch.object(agent_10.arxiv_client, "search_papers", return_value=(cands_10, errs_10)):
+            digest_10 = agent_10.execute_run("Thesis Reading List")
+            notes_10 = agent_10.db.get_notes_for_run(f"rerun_case_10_{timestamp_str}")
+            results["case_10"] = {
+                "digest": digest_10.model_dump(),
+                "notes": notes_10,
+                "errors": errs_10,
+                "outbound_attempts": [a.to_dict() for a in blocker_10.attempts]
+            }
 
     res_file = out_dir / "rerun_results.json"
     res_file.write_text(json.dumps(results, indent=2), encoding="utf-8")
