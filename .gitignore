@@ -1,0 +1,30 @@
+# Python virtual environments & bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+.venv_clean/
+
+# Environment files and credentials
+.env
+*.env
+secrets.json
+
+# Local databases & operational data
+*.db
+*.sqlite3
+data/
+runs/
+logs/
+
+# Testing & coverage artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Streamlit config/cache
+.streamlit/
