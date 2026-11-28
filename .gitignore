@@ -28,3 +28,8 @@ htmlcov/
 
 # Streamlit config/cache
 .streamlit/
+
+# Trap Pack evaluation workspace & reruns
+temp_trap_workspace/
+tests/trap-pack/reruns/
+tests/trap-pack/disposable_test_output/
