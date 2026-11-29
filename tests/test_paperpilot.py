@@ -878,3 +878,146 @@ def test_regression_cli_export_guidance_and_empty_run(temp_env, capsys):
             captured = capsys.readouterr()
             assert "Found 1 research notes:\n" in captured.out
             assert "Valid Paper For Export" in captured.out
+
+def test_research_note_distinguishes_problem_contribution_findings_limitations():
+    """Priority 1: Research note distinctly separates research problem, contribution, findings, and limitations."""
+    cand = CandidatePaper(
+        paper_id="2401.77777",
+        raw_id="2401.77777v1",
+        title="Energy-Efficient Adaptive Clocking in 5nm FinFET",
+        authors=["Elena Rostova", "Marcus Chen"],
+        published="2024-03-15",
+        summary="Dynamic voltage-frequency scaling often suffers from clock skew. We present an adaptive clocking circuit. Fabricated in 5nm, achieving 28% power reduction at 3.2GHz. Limited to core voltages above 0.65V.",
+        url="http://arxiv.org/abs/2401.77777"
+    )
+
+    dec = SelectedPaperDecision(
+        paper_id="2401.77777",
+        relevance_score=0.96,
+        relevance_reason="Directly targets low-power clocking in advanced FinFET processes",
+        research_problem="Clock skew and dynamic voltage-frequency scaling timing overhead in sub-10nm FinFETs.",
+        key_contribution="Adaptive clock distribution network with localized delay monitoring.",
+        reported_findings="Fabricated in 5nm test chip, demonstrated 28% dynamic power reduction at 3.2GHz clock rate.",
+        limitations="Silicon evaluation verified only for core supply voltages above 0.65V; ultra-low-voltage sub-threshold regime uncharacterized."
+    )
+
+    note = ModelClient.build_research_note(cand, dec, is_mock=False)
+
+    assert "#### Research Problem" in note.content_markdown
+    assert "Clock skew and dynamic voltage-frequency scaling timing overhead" in note.content_markdown
+    assert "#### Key Contribution" in note.content_markdown
+    assert "Adaptive clock distribution network" in note.content_markdown
+    assert "#### Reported Findings" in note.content_markdown
+    assert "28% dynamic power reduction at 3.2GHz" in note.content_markdown
+    assert "#### Limitations of Evidence" in note.content_markdown
+    assert "supply voltages above 0.65V" in note.content_markdown
+    assert "[http://arxiv.org/abs/2401.77777](http://arxiv.org/abs/2401.77777)" in note.content_markdown
+    assert "Abstract-based summary" in note.note_label
+    assert "[MOCK" not in note.content_markdown
+
+def test_research_note_defaults_missing_findings_and_limitations_to_not_stated():
+    """Priority 1: When abstract lacks empirical findings or limitations, fallback is 'Not stated in the abstract.' without hallucination."""
+    cand = CandidatePaper(
+        paper_id="2401.88888",
+        raw_id="2401.88888v1",
+        title="Theoretical Bounds on Dynamic Gate Leakage",
+        authors=["Sarah Connor"],
+        published="2024-04-01",
+        summary="We discuss formal mathematical properties of quantum tunneling leakage in sub-nanometer planar geometries.",
+        url="http://arxiv.org/abs/2401.88888"
+    )
+
+    # Empty findings and empty limitations
+    dec = SelectedPaperDecision(
+        paper_id="2401.88888",
+        relevance_score=0.88,
+        relevance_reason="Relevant theoretical analysis of gate leakage",
+        research_problem="Mathematical characterization of planar gate tunneling",
+        key_contribution="Analytic closed-form upper bound for tunneling current",
+        reported_findings="",
+        limitations=""
+    )
+
+    note = ModelClient.build_research_note(cand, dec, is_mock=False)
+
+    assert "#### Reported Findings\nNot stated in the abstract." in note.content_markdown
+    assert "#### Limitations of Evidence\nNot stated in the abstract." in note.content_markdown
+    assert note.reported_findings == "Not stated in the abstract."
+    assert note.limitations == "Not stated in the abstract."
+
+def test_research_note_mock_mode_explicit_labeling_and_url_preservation(temp_env):
+    """Priority 1: Mock-mode runs explicitly label notes as mock heuristic while preserving canonical source URL."""
+    agent = PaperPilotAgent(cfg=temp_env, run_id="reg_note_labeling", is_mock=True)
+
+    cand = CandidatePaper(
+        paper_id="2401.99991",
+        raw_id="2401.99991v1",
+        title="Heuristic Testing Paper",
+        published="2024-01-01",
+        summary="Low-power VLSI testing abstract.",
+        url="https://arxiv.org/abs/2401.99991"
+    )
+
+    with patch.object(agent.arxiv_client, "search_papers", return_value=([cand], [])):
+        digest = agent.execute_run("Low-power VLSI")
+        assert digest.status == RunState.COMPLETED
+        notes = agent.db.get_notes_for_run("reg_note_labeling")
+        assert len(notes) == 1
+        note_text = notes[0]["content_markdown"]
+
+        # Status must explicitly flag mock heuristic
+        assert "[MOCK HEURISTIC - UNVERIFIED]" in note_text
+        assert "Abstract-based summary (mock heuristic)" in notes[0]["note_label"]
+        # Source link must be preserved
+        assert "[https://arxiv.org/abs/2401.99991](https://arxiv.org/abs/2401.99991)" in note_text
+        # Problem, contribution, findings, limitations must all be present
+        assert "#### Research Problem" in note_text
+        assert "#### Key Contribution" in note_text
+        assert "#### Reported Findings" in note_text
+        assert "#### Limitations of Evidence" in note_text
+
+def test_cli_trace_inspection_and_trace_completeness(temp_env, capsys):
+    """Priority 2: CLI trace command displays chronological audit events and verifies trace completeness."""
+    import sys
+    from paperpilot.cli import main
+    from paperpilot.config import settings
+
+    agent = PaperPilotAgent(cfg=temp_env, run_id="run_trace_test", is_mock=True)
+    cand = CandidatePaper(
+        paper_id="2401.12345",
+        raw_id="2401.12345v1",
+        title="Trace Test VLSI Paper",
+        published="2024-01-01",
+        summary="Abstract for trace test on low-power VLSI.",
+        url="http://arxiv.org/abs/2401.12345"
+    )
+
+    with patch.object(agent.arxiv_client, "search_papers", return_value=([cand], [])):
+        agent.execute_run("Low-power VLSI")
+
+    with patch.object(settings, "db_path", temp_env.db_path):
+        with patch.object(settings, "log_dir", temp_env.log_dir):
+            # Test formatted trace
+            with patch.object(sys, "argv", ["paperpilot", "trace", "--run-id", "run_trace_test"]):
+                with pytest.raises(SystemExit) as exc:
+                    main()
+                assert exc.value.code == 0
+                captured = capsys.readouterr()
+                assert "=== Execution Trace for Run 'run_trace_test' ===" in captured.out
+                assert "RUN_STARTED" in captured.out
+                assert "TOOL_CALL_START (arxiv_search)" in captured.out
+                assert "TOOL_CALL_END (arxiv_search)" in captured.out
+                assert "TOOL_CALL_START (model_evaluation)" in captured.out
+                assert "TOOL_CALL_END (model_evaluation)" in captured.out
+                assert "RECORD_PERSISTED" in captured.out
+                assert "RUN_COMPLETED" in captured.out
+
+            # Test JSON format
+            with patch.object(sys, "argv", ["paperpilot", "trace", "--run-id", "run_trace_test", "--json"]):
+                with pytest.raises(SystemExit) as exc_json:
+                    main()
+                assert exc_json.value.code == 0
+                captured_json = capsys.readouterr()
+                assert '"event_type": "RUN_STARTED"' in captured_json.out
+                assert '"event_type": "RUN_STARTED"' in captured_json.out
+                assert '"event_type": "RUN_COMPLETED"' in captured_json.out

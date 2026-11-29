@@ -194,7 +194,11 @@ class PaperPilotAgent:
                     tool_name="arxiv_search",
                     outcome="SUCCESS",
                     duration_ms=(time.time() - search_start) * 1000,
-                    details={"discovered": len(candidates), "parse_errors": parse_errors}
+                    details={
+                        "discovered": len(candidates),
+                        "discovered_ids": [c.paper_id for c in candidates],
+                        "parse_errors": parse_errors
+                    }
                 )
             except Exception as e:
                 self.logger.log_event(
@@ -241,6 +245,16 @@ class PaperPilotAgent:
 
             unseen_candidates = list(batch_candidates.values())
 
+            if digest.duplicate_count > 0:
+                self.logger.log_event(
+                    event_type="CANDIDATES_DEDUPLICATED",
+                    details={
+                        "total_candidates": len(candidates),
+                        "duplicates_filtered": digest.duplicate_count,
+                        "unseen_count": len(unseen_candidates)
+                    }
+                )
+
             if not unseen_candidates:
                 self.logger.log_event(
                     event_type="ALL_CANDIDATES_DUPLICATE",
@@ -267,7 +281,12 @@ class PaperPilotAgent:
                     tool_name="model_evaluation",
                     outcome="SUCCESS",
                     duration_ms=(time.time() - eval_start) * 1000,
-                    details={"selected_count": len(decisions), "validation_errors": eval_errors}
+                    details={
+                        "selected_count": len(decisions),
+                        "selected_paper_ids": [d.paper_id for d in decisions],
+                        "rejected_count": len(eval_errors),
+                        "validation_errors": eval_errors
+                    }
                 )
             except Exception as e:
                 self.logger.log_event(
@@ -313,7 +332,11 @@ class PaperPilotAgent:
                 if not paper:
                     continue
 
-                note = ModelClient.build_research_note(paper, dec)
+                note = ModelClient.build_research_note(
+                    paper,
+                    dec,
+                    is_mock=(self.effective_provider == "mock")
+                )
                 
                 # Transactional save
                 try:
@@ -321,6 +344,10 @@ class PaperPilotAgent:
                     if is_new:
                         digest.newly_saved_count += 1
                     digest.saved_paper_ids.append(paper.paper_id)
+                    self.logger.log_event(
+                        event_type="RECORD_PERSISTED",
+                        details={"paper_id": paper.paper_id, "is_new": is_new}
+                    )
 
                     # Step 5: Read back and verify
                     self._verify_persisted_record(paper.paper_id, note)

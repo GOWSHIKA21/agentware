@@ -60,8 +60,10 @@ class SelectedPaperDecision(BaseModel):
     paper_id: str = Field(description="Must match candidate paper_id exactly")
     relevance_score: float = Field(ge=0.0, le=1.0, description="Relevance score between 0.0 and 1.0")
     relevance_reason: str = Field(description="Specific reason why paper matches the topic")
-    key_contribution: str = Field(description="Key contribution as stated in the abstract")
-    limitations: str = Field(description="Limitations of available evidence based only on the abstract")
+    research_problem: str = Field(default="Not stated in the abstract.", description="The specific core research problem or gap addressed, based strictly on the abstract")
+    key_contribution: str = Field(description="Key proposed method or contribution as stated in the abstract")
+    reported_findings: str = Field(default="Not stated in the abstract.", description="Empirical findings, metrics, or experimental outcomes reported in the abstract, or 'Not stated in the abstract.'")
+    limitations: str = Field(default="Not stated in the abstract.", description="Limitations of available evidence based only on the abstract, or 'Not stated in the abstract.'")
 
 
 class ModelEvaluationResponse(BaseModel):
@@ -75,6 +77,8 @@ class ResearchNote(BaseModel):
     relevance_reason: str
     key_contribution: str
     limitations: str
+    research_problem: str = "Not stated in the abstract."
+    reported_findings: str = "Not stated in the abstract."
     note_label: str = "Abstract-based summary"
     content_markdown: str
 

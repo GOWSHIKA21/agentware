@@ -53,18 +53,22 @@ Executes a complete autonomous cycle using deterministic heuristic relevance sco
 python -m paperpilot.cli run "Low-power VLSI physical design" --max-candidates 5 --max-selected 2 --mock
 ```
 
+> **Network & Offline Behavior**:
+> - **CLI Discovery**: The `run` command connects to the public arXiv API (`export.arxiv.org`) to fetch candidate preprints. In mock mode (`--mock`), model evaluation is 100% offline and deterministic with zero credentials.
+> - **Automated Tests**: All automated tests (`python -m pytest tests -v`) and evaluation suites run **100% offline** using local fixtures with zero network egress.
+
 ### B. Live Run (Real Model Provider)
 To execute with a real model, set the provider, model, and API key in the environment or `.env`:
 
 ```powershell
 # Example: Gemini Live Run
 $env:PAPERPILOT_LLM_PROVIDER="gemini"
-$env:PAPERPILOT_LLM_MODEL="gemini-3.5-flash-lite"
+$env:PAPERPILOT_LLM_MODEL="gemini-2.5-flash"
 $env:PAPERPILOT_LLM_API_KEY="<YOUR_GEMINI_API_KEY>"
 python -m paperpilot.cli run "quantum error correction" --max-candidates 5 --max-selected 2
 ```
 
-### C. Inspecting Runs & Exporting Notes
+### C. Inspecting Runs, Traces & Exporting Notes
 ```powershell
 # List past recorded runs and summary statistics
 python -m paperpilot.cli status
@@ -72,9 +76,17 @@ python -m paperpilot.cli status
 # Inspect a specific run ID
 python -m paperpilot.cli status --run-id <RUN_ID>
 
+# Inspect chronological execution trace for latest run (judge-readable event log)
+python -m paperpilot.cli trace
+
+# Inspect trace for a specific run ID (or output raw JSONL via --json)
+python -m paperpilot.cli trace --run-id <RUN_ID>
+python -m paperpilot.cli trace --run-id <RUN_ID> --json
+
 # Export abstract-based research notes in Markdown format
 python -m paperpilot.cli export --run-id <RUN_ID>
 ```
+*Sample traces are available in [`docs/example_trace.md`](docs/example_trace.md) (sanitized live run) and [`docs/sample_mock_trace.jsonl`](docs/sample_mock_trace.jsonl) (mock run).*
 
 ### D. Emergency Kill Switch
 To safely stop an active in-flight run from a second terminal:
@@ -108,6 +120,7 @@ streamlit run paperpilot/monitor_app.py
 - **Network Boundaries**: Network calls are strictly confined to `export.arxiv.org`, `arxiv.org`, and configured model endpoints (`api.openai.com`, `generativelanguage.googleapis.com`).
 - **Filesystem Boundaries**: Writes are restricted strictly to `data/` (SQLite database & lock files) and `logs/` (audit JSONL logs).
 - **Strict Schema Enforcement**: Candidate papers and model decisions are validated using strict Pydantic schemas. Hallucinated paper IDs, missing required fields (such as `relevance_reason`), and unsupported keys are rejected.
+- **Structured Note Grounding**: Research notes distinctly separate **Research Problem**, **Key Contribution**, **Reported Findings**, and **Limitations of Evidence** based strictly on the abstract text. When an abstract omits empirical findings or limitations, the note explicitly defaults to `"Not stated in the abstract."` rather than hallucinating metrics or conclusions. Mock-generated notes are prominently flagged as `Abstract-based summary [MOCK HEURISTIC - UNVERIFIED]`.
 - **Budget Enforcements**: Runs enforce bounded tool call limits (`max_tool_calls`), elapsed run timeouts (`timeout_seconds`), and bounded exponential backoff with `Retry-After` adherence.
 - **Concurrency & Idempotency**: SQLite transactions and file/database locks prevent overlapping runs from corrupting library tables. Re-running the agent on duplicate topics is completely idempotent.
 - **Secret Redaction**: Bearer tokens, OpenAI `sk-` keys, and Google `AIza` keys are automatically masked as `[REDACTED]` before writing to structured JSONL logs.

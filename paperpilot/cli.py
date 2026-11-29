@@ -37,6 +37,11 @@ def main():
     export_parser = subparsers.add_parser("export", help="Export research notes to markdown or terminal")
     export_parser.add_argument("--run-id", type=str, default=None, help="Run ID to export notes for")
 
+    # Trace command
+    trace_parser = subparsers.add_parser("trace", help="Inspect chronological audit events for a run")
+    trace_parser.add_argument("--run-id", type=str, default=None, help="Run ID to inspect trace for (defaults to latest)")
+    trace_parser.add_argument("--json", action="store_true", help="Print raw JSONL events instead of formatted summary")
+
     args = parser.parse_args()
 
     if not args.command:
@@ -108,6 +113,48 @@ def main():
         for n in notes:
             print(n["content_markdown"])
             print("-" * 50)
+        sys.exit(0)
+
+    if args.command == "trace":
+        from paperpilot.database import Database
+        import json
+        db = Database(settings.db_path)
+        target_run_id = args.run_id
+        if not target_run_id:
+            runs = db.get_all_runs()
+            if not runs:
+                print("No runs found.")
+                sys.exit(0)
+            target_run_id = runs[0]["run_id"]
+
+        log_file = settings.log_dir / f"audit_{target_run_id}.jsonl"
+        if not log_file.exists():
+            print(f"No audit trace file found for run '{target_run_id}' at {log_file}.")
+            sys.exit(1)
+
+        events = []
+        with open(log_file, "r", encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    try:
+                        events.append(json.loads(line))
+                    except Exception:
+                        pass
+
+        if getattr(args, "json", False):
+            for ev in events:
+                print(json.dumps(ev))
+        else:
+            print(f"=== Execution Trace for Run '{target_run_id}' ===")
+            print(f"Log File: {log_file}\n")
+            for ev in events:
+                ts = ev.get("timestamp", "")
+                etype = ev.get("event_type", "")
+                tname = f" ({ev['tool_name']})" if ev.get("tool_name") else ""
+                outcome = f" [{ev['outcome']}]" if ev.get("outcome") else ""
+                det = ev.get("details", {})
+                det_str = f" | {det}" if det else ""
+                print(f"[{ts}] {etype}{tname}{outcome}{det_str}")
         sys.exit(0)
 
     if args.command == "run":
